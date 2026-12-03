@@ -11,7 +11,7 @@
     "check:prod": "node scripts/check-dist.mjs",
     "android:model": "node scripts/copy-model.mjs",
     "android:sync": "vite build && cap sync android && node scripts/copy-model.mjs",
-    "android:assets": "node scripts/make-icon.mjs && capacitor-assets generate --android --iconBackgroundColor \"#0a0f1a\" --iconBackgroundColorDark \"#0a0f1a\" --splashBackgroundColor \"#0a0f1a\" --splashBackgroundColorDark \"#0a0f1a\"",
+    "android:assets": "node scripts/make-icon.mjs && capacitor-assets generate --android --iconBackgroundColor \"#f5f7fb\" --iconBackgroundColorDark \"#f5f7fb\" --splashBackgroundColor \"#f5f7fb\" --splashBackgroundColorDark \"#f5f7fb\"",
     "android:debug": "vite build && cap sync android && node scripts/copy-model.mjs && cd android && gradlew.bat assembleDebug",
     "android:release": "vite build && cap sync android && node scripts/copy-model.mjs && cd android && gradlew.bat assembleRelease"
   },
@@ -19,11 +19,18 @@
     "@capacitor/android": "^8.3.7",
     "@capacitor/core": "^8.3.7",
     "@capacitor/splash-screen": "^8.0.2",
-    "@capacitor/status-bar": "^8.0.4"
+    "@capacitor/status-bar": "^8.0.4",
+    "@react-three/fiber": "^9.8.2",
+    "gsap": "^3.15.1",
+    "motion": "^14.14.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@capacitor/assets": "^4.0.0",
     "@capacitor/cli": "^8.3.7",
+    "@vitejs/plugin-react": "^6.3.1",
     "vite": "^8.4.0"
   }
 }

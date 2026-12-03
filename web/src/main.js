@@ -4,6 +4,7 @@ import { API_BASE, ApiError, analyse, health } from "./api.js";
 import { analyseLocal, available as localAvailable, loadModel } from "./local.js";
 import { drawChart, drawWave, peaks } from "./draw.js";
 import { initNative } from "./native.js";
+import { initMotion, popIn, revealResult, setScene } from "./motion.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -136,6 +137,7 @@ async function pickFile(f) {
   $("fname").textContent = f.name;
   $("fmeta").innerHTML = `<span><b>${(f.size / 2 ** 20).toFixed(2)} MB</b></span><span>${esc(ext.slice(1).toUpperCase())}</span><span id="fdur">reading…</span>`;
   $("filecard").hidden = false;
+  popIn($("filecard"));
   $("drop").classList.add("has");
   $("audio").src = state.url;
   updateGo();
@@ -165,6 +167,7 @@ function clearFile() {
   state.file = null;
   $("file").value = "";
   $("filecard").hidden = true;
+  setScene("idle");
   $("drop").classList.remove("has");
   showError(null);
   clearResult();
@@ -218,6 +221,8 @@ async function run() {
   showError(null);
   clearResult();
   $("progress").hidden = false;
+  popIn($("progress"));
+  setScene("busy");
   $("cancel").hidden = false;
   updateGo();
   const t0 = performance.now();
@@ -249,6 +254,7 @@ async function run() {
       server: esc(e.message || "The server had a problem. Try again in a moment."),
     }[kind];
     if (msg) showError(`<b>Analysis failed.</b> ${msg}`);
+    setScene("idle");
     if (!LOCAL && (kind === "unreachable" || kind === "timeout")) checkServer();
   } finally {
     clearInterval(tick);
@@ -305,7 +311,7 @@ function render(r) {
     ["Analysis time", elapsed],
     ["Duration", fmtT(r.duration_s)],
   ];
-  $("verdict").innerHTML = `<div class="verdict" style="--c:${col};--tint:${fake ? "rgba(248,113,113,.10)" : "rgba(52,211,153,.09)"}">
+  $("verdict").innerHTML = `<div class="verdict" style="--c:${col};--tint:${fake ? "rgba(220,38,38,.08)" : "rgba(5,150,105,.08)"}">
     ${ring(r.confidence, col)}
     <div class="vmain"><div class="k">Final verdict · ${esc(r.file)}</div>
       <div class="w">${word}</div>
@@ -364,6 +370,8 @@ function render(r) {
   $("result").hidden = false;
   $("play").disabled = false;
   redraw();
+  setScene(fake ? "fake" : "real");
+  revealResult($("result"));
   $("result").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
 }
 
@@ -446,5 +454,6 @@ function wire() {
 document.documentElement.classList.remove("no-js");
 wire();
 initNative();
+initMotion({ native: LOCAL });
 if (LOCAL) document.querySelector(".foot span").textContent = "VoiceGuard · WavLM-Base+ + CNN-BiLSTM-Att (E7a) with a 0.16-s segment model, running on this phone";
 checkServer();

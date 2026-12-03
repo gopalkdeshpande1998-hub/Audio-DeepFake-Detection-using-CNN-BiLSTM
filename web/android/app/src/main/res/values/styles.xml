@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- VoiceGuard is dark-only: the app theme, status bar and navigation bar all use the navy ground. -->
+    <!-- VoiceGuard is light-only: the app theme, status bar and navigation bar all use the off-white ground, with dark bar icons. -->
     <style name="AppTheme" parent="Theme.AppCompat.NoActionBar">
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
@@ -9,7 +9,8 @@
         <item name="android:windowBackground">@color/vgBackground</item>
         <item name="android:statusBarColor">@color/vgBackground</item>
         <item name="android:navigationBarColor">@color/vgBackground</item>
-        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="o_mr1">true</item>
         <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
     </style>
 
@@ -19,7 +20,7 @@
         <item name="android:background">@null</item>
     </style>
 
-    <!-- Launch (splash) theme: Android 12+ splash API on the dark ground, then AppTheme.NoActionBar. -->
+    <!-- Launch (splash) theme: Android 12+ splash API on the light ground, then AppTheme.NoActionBar. -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/vgBackground</item>
         <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>

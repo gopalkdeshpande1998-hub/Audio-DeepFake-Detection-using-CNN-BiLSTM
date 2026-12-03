@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0a0f1a">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f5f7fb">
   <meta name="description" content="VoiceGuard checks whether a voice recording is real or synthetic, and shows which parts look fake.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' %API_ORIGIN%; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
@@ -31,11 +31,19 @@
   </header>
 
   <main id="main" class="wrap">
-    <section class="hdr">
-      <div class="eyebrow">Audio forensics</div>
-      <h1>Is this voice real or synthetic?</h1>
-      <p>Upload a recording. VoiceGuard's WavLM + CNN-BiLSTM model gives a REAL or SYNTHETIC verdict and labels every
-        part of the audio, so you can hear which stretches sound machine-made.</p>
+    <section class="hero">
+      <div class="hdr">
+        <div class="eyebrow"><span class="eb-dot" aria-hidden="true"></span>Audio forensics</div>
+        <h1>Is this voice <span class="grad">real or synthetic?</span></h1>
+        <p>Upload a recording. VoiceGuard's WavLM + CNN-BiLSTM model gives a REAL or SYNTHETIC verdict and labels every
+          part of the audio, so you can hear which stretches sound machine-made.</p>
+        <ul class="hero-stats" aria-label="What the model does">
+          <li><b>0.16 s</b><span>segment labels</span></li>
+          <li><b>4 s</b><span>scoring windows</span></li>
+          <li><b>16 kHz</b><span>mono input</span></li>
+        </ul>
+      </div>
+      <div id="hero3d" class="hero3d" aria-hidden="true"></div>
     </section>
 
     <div id="banner" class="banner" hidden role="status"></div>

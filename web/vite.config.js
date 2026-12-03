@@ -4,6 +4,7 @@
 // A production build refuses a non-HTTPS or localhost API URL, so a local address can never ship to the website
 // or the APK. `vite` (dev server) accepts http://localhost for local testing.
 import { defineConfig, loadEnv } from "vite";
+import react from "@vitejs/plugin-react";
 
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), "VITE_");
@@ -22,10 +23,11 @@ export default defineConfig(({ command, mode }) => {
   const apiOrigin = api ? new URL(api).origin : "";
   return {
     base: "./",                       // relative asset paths: works on Pages/Vercel and inside the Capacitor APK
-    build: { target: "es2020", sourcemap: false, assetsInlineLimit: 0 },
+    // chunkSizeWarningLimit: the lazy 3D hero chunk (React + three.js, ~340 kB gzip) is loaded after first paint
+    build: { target: "es2020", sourcemap: false, assetsInlineLimit: 0, chunkSizeWarningLimit: 1400 },
     server: { port: 5173, strictPort: true },
     preview: { port: 4173, strictPort: true },
-    plugins: [{
+    plugins: [react(), {
       name: "voiceguard-csp",
       transformIndexHtml: (html) => html.replaceAll("%API_ORIGIN%", apiOrigin),
     }],

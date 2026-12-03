@@ -1,5 +1,6 @@
 // Canvas drawing: the waveform coloured by the segment model's 0.16-s labels, and the synthetic-score chart.
-const C = { real: "#34d399", syn: "#f87171", grey: "#64748b", cyan: "#22d3ee", line: "#1f2a3c", mute: "#8b98ad", dim: "#5d6b82" };
+// Light theme (styles.css): saturated marks on white so REAL / FAKE stay readable in daylight on a phone.
+const C = { real: "#059669", syn: "#dc2626", grey: "#94a3b8", cyan: "#0891b2", line: "#e4e9f0", mute: "#475569", dim: "#64748b" };
 
 /** Min/max peaks of the first channel, `n` columns. */
 export function peaks(audioBuffer, n) {
@@ -84,10 +85,10 @@ export function drawChart(canvas, timeline, segments, dur) {
   const pw = w - L - R, ph = h - T - B;
   const x = (t) => L + (t / Math.max(dur, 1e-3)) * pw;
   const y = (p) => T + (1 - p) * ph;
-  ctx.fillStyle = "rgba(248,113,113,.08)"; ctx.fillRect(L, y(1), pw, y(0.5) - y(1));
-  ctx.fillStyle = "rgba(52,211,153,.07)"; ctx.fillRect(L, y(0.5), pw, y(0) - y(0.5));
+  ctx.fillStyle = "rgba(220,38,38,.06)"; ctx.fillRect(L, y(1), pw, y(0.5) - y(1));
+  ctx.fillStyle = "rgba(5,150,105,.06)"; ctx.fillRect(L, y(0.5), pw, y(0) - y(0.5));
   for (const s of segments) {
-    ctx.fillStyle = "rgba(248,113,113,.14)";
+    ctx.fillStyle = "rgba(220,38,38,.12)";
     ctx.fillRect(x(s.start_s), T, x(s.end_s) - x(s.start_s), ph);
   }
   ctx.font = "11px Inter, system-ui, sans-serif";
@@ -99,7 +100,7 @@ export function drawChart(canvas, timeline, segments, dur) {
   }
   ctx.textAlign = "center"; ctx.textBaseline = "top";
   for (const t of ticks(dur, w < 480 ? 4 : 8)) ctx.fillText(`${t}s`, x(t), T + ph + 7);
-  ctx.setLineDash([6, 4]); ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 1.3;
+  ctx.setLineDash([6, 4]); ctx.strokeStyle = "#64748b"; ctx.lineWidth = 1.3;
   ctx.beginPath(); ctx.moveTo(L, y(0.5)); ctx.lineTo(L + pw, y(0.5)); ctx.stroke(); ctx.setLineDash([]);
   ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.font = "600 11px Inter, system-ui, sans-serif";
   ctx.fillStyle = C.syn; ctx.fillText("SYNTHETIC", L + 6, y(1) + 4);

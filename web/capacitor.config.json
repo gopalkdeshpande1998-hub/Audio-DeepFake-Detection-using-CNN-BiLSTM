@@ -12,24 +12,24 @@
     "allowMixedContent": false,
     "captureInput": false,
     "webContentsDebuggingEnabled": false,
-    "backgroundColor": "#0a0f1a"
+    "backgroundColor": "#f5f7fb"
   },
   "plugins": {
     "SplashScreen": {
       "launchShowDuration": 3000,
       "launchAutoHide": true,
-      "backgroundColor": "#0a0f1a",
+      "backgroundColor": "#f5f7fb",
       "showSpinner": false,
       "androidScaleType": "CENTER_CROP",
       "splashFullScreen": false,
       "splashImmersive": false
     },
     "StatusBar": {
-      "style": "DARK"
+      "style": "LIGHT"
     },
     "SystemBars": {
       "insetsHandling": "css",
-      "style": "DARK"
+      "style": "LIGHT"
     }
   }
 }
