@@ -4,6 +4,7 @@ import { API_BASE, ApiError, analyse, health } from "./api.js";
 import { analyseLocal, available as localAvailable, loadModel } from "./local.js";
 import { drawChart, drawWave, peaks } from "./draw.js";
 import { initNative } from "./native.js";
+import { combineFinal } from "./pipeline.js";
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -281,38 +282,60 @@ function clearResult() {
   stopAudio();
 }
 
-function ring(p, color) {
+function ring(p, color, label = "confidence") {
   const r = 52, c = 2 * Math.PI * r;
   return `<div class="ring" style="--c:${color}"><svg width="128" height="128" viewBox="0 0 128 128" aria-hidden="true">
     <circle cx="64" cy="64" r="${r}" stroke="var(--line)" stroke-width="10" fill="none"/>
     <circle class="arc" cx="64" cy="64" r="${r}" stroke="${color}" stroke-width="10" fill="none" stroke-linecap="round"
       stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - p)}" style="--circ:${c}"/></svg>
-    <div class="lbl"><b>${(100 * p).toFixed(1)}%</b><span>confidence</span></div></div>`;
+    <div class="lbl"><b>${(100 * p).toFixed(1)}%</b><span>${label}</span></div></div>`;
 }
 
 const TRUST_COLOR = { "very low": "var(--syn)", low: "var(--syn)", medium: "var(--amber)", high: "var(--real)", "very high": "var(--real)" };
 
+/** The final REAL / FAKE / MIXED block. Servers and the on-device pipeline send it; for an older server that does not,
+ *  it is derived once here from the same response (same rules as adfd.recording), and every panel reads only this. */
+function finalOf(r) {
+  if (r.final) return r.final;
+  const t = r.temporal;
+  const regs = t?.regions ? t.regions.map((g) => ({ label: g.label, start_s: g.start_s, end_s: g.end_s, p_fake: g.p_fake })) : [];
+  return combineFinal(r.p_fake, regs, regs.length ? "segment model (0.16 s)" : null);
+}
+
+const FINAL_STYLE = {
+  REAL: ["var(--real)", "rgba(52,211,153,.09)", "Genuine (bona fide) speech throughout the analysed recording."],
+  FAKE: ["var(--syn)", "rgba(248,113,113,.10)", "Synthetic or voice-converted speech throughout the analysed recording."],
+  MIXED: ["var(--syn)", "rgba(248,113,113,.10)", "Meaningful portions of both genuine and synthetic speech."],
+};
+
 function render(r) {
+  const f = finalOf(r);
+  r.final = f;
   const fake = r.verdict === "Fake";
-  const col = fake ? "var(--syn)" : "var(--real)";
-  const word = fake ? "SYNTHETIC" : "REAL";
+  const [col, tint, meaning] = FINAL_STYLE[f.label];
+  const c = f.composition;
   const t = r.temporal || {};
   const elapsed = r.elapsed_s != null ? `${r.elapsed_s.toFixed(1)} s` : `${r._roundtrip.toFixed(1)} s`;
+  const modelWord = fake ? "SYNTHETIC" : "REAL";
   const facts = [
     ["Model", esc(r.model_label)],
-    ["Confidence", pct(r.confidence)],
+    ["Model verdict", `<span style="color:${fake ? "var(--syn)" : "var(--real)"}">${modelWord}</span>`],
+    ["Classification confidence", f.confidence == null ? "– (mixed)" : `${pct(f.confidence)}<span class="small mute"> ${f.confidence_source === "segments" ? "from segments" : "model"}</span>`],
+    ["Recording composition", c.analysed_s ? `<span style="color:var(--real)">${pct(c.REAL_pct / 100, 0)} real</span> · <span style="color:var(--syn)">${pct(c.FAKE_pct / 100, 0)} fake</span>` : "–"],
+    ["Analysed speech", c.analysed_s ? `${c.analysed_s.toFixed(1)} s` : "–"],
     ["Held-out trust", r.trust ? `<span class="chip" style="color:${TRUST_COLOR[r.trust.level]}">${esc(r.trust.level)}</span>` : "–"],
     ["Analysis time", elapsed],
     ["Duration", fmtT(r.duration_s)],
   ];
-  $("verdict").innerHTML = `<div class="verdict" style="--c:${col};--tint:${fake ? "rgba(248,113,113,.10)" : "rgba(52,211,153,.09)"}">
-    ${ring(r.confidence, col)}
+  const ringP = f.confidence == null ? Math.round(c.FAKE_pct) / 100 : f.confidence;   // same rounding as the chips
+  $("verdict").innerHTML = `<div class="verdict" style="--c:${col};--tint:${tint}">
+    ${ring(ringP, col, f.confidence == null ? "fake speech" : "confidence")}
     <div class="vmain"><div class="k">Final verdict · ${esc(r.file)}</div>
-      <div class="w">${word}</div>
-      <div class="d">${fake ? "Likely synthetic or voice-converted speech." : "Likely genuine (bona fide) speech."}
-        Synthetic probability <b>${pct(r.p_fake)}</b>, real probability <b>${pct(r.p_real)}</b>; classified SYNTHETIC at 50% or more.</div>
-      <div class="meter"><div class="lab"><span style="color:var(--real)">REAL <b>${pct(r.p_real)}</b></span><span style="color:var(--syn)">SYNTHETIC <b>${pct(r.p_fake)}</b></span></div>
-        <div class="track" role="img" aria-label="Real ${pct(r.p_real)}, synthetic ${pct(r.p_fake)}"><div class="r" style="width:${100 * r.p_real}%"></div><div class="f" style="width:${100 * r.p_fake}%"></div><div class="mid"></div></div></div>
+      <div class="w">${f.label}</div>
+      <div class="d">${meaning} ${esc(f.summary)}</div>
+      <div class="meter"><div class="lab"><span style="color:var(--real)">Model: REAL <b>${pct(r.p_real)}</b></span><span style="color:var(--syn)">SYNTHETIC <b>${pct(r.p_fake)}</b></span></div>
+        <div class="track" role="img" aria-label="Model probability: real ${pct(r.p_real)}, synthetic ${pct(r.p_fake)}"><div class="r" style="width:${100 * r.p_real}%"></div><div class="f" style="width:${100 * r.p_fake}%"></div><div class="mid"></div></div>
+        <div class="small mute">Whole-recording model probabilities (SYNTHETIC at 50% or more). Probabilities and confidence are not accuracy; see “How far to trust it”.</div></div>
     </div>
     <div class="facts">${facts.map(([k, v]) => `<div><div class="fk">${k}</div><div class="fv">${v}</div></div>`).join("")}</div>
   </div>`;
@@ -324,10 +347,9 @@ function render(r) {
   } else ood.hidden = true;
 
   // segment summary
-  const ps = t.pct_of_speech || {};
-  const cnt = t.counts || {};
-  $("segsum").innerHTML = t.regions
-    ? `<span class="chip real">REAL ${Math.round(ps.REAL || 0)}% of speech</span> <span class="chip syn">FAKE ${Math.round(ps.FAKE || 0)}% · ${cnt.FAKE || 0} region(s)</span>`
+  const cnt = f.counts;
+  $("segsum").innerHTML = t.regions || f.segments_source
+    ? `<span class="chip" style="color:${col}">Recording: ${f.label}</span> <span class="chip real">REAL ${Math.round(c.REAL_pct)}% of speech · ${cnt.REAL} segment(s)</span> <span class="chip syn">FAKE ${Math.round(c.FAKE_pct)}% · ${cnt.FAKE} segment(s)</span> <span class="chip mute">${c.analysed_s.toFixed(1)} s speech analysed · ${cnt["NO SPEECH"]} no-speech</span>`
     : `<span class="chip mute">${r.on_device ? "speech fits in one 4-s window: no timeline" : "segment model unavailable"}</span>`;
 
   // segment table: speech regions from the T1 model

@@ -20,6 +20,7 @@ import json
 import numpy as np
 import streamlit.components.v1 as components
 
+from adfd import recording
 from adfd.timeline import segment_blocks
 from ui import signal
 from ui.theme import AMBER, CYAN, GREEN, RED
@@ -63,6 +64,9 @@ def lane(x: np.ndarray, sr: int, title: str, tone: str = "main", res: dict | Non
                                            "seconds")}
         d["seg"]["verdict"] = "SYNTHETIC" if res["verdict"] == "Fake" else "REAL"
         d["seg"]["p_fake"] = res["p_fake"]
+        fin = res.get("final") or recording.classify(res)        # the same block as the verdict panel
+        d["seg"]["final"] = fin["label"]
+        d["seg"]["final_summary"] = fin["summary"]
         if sb["available"]:
             d["blocks"] = [[b["start_s"], b["end_s"], b["label"], b["p_fake"], b["confidence"]] for b in sb["blocks"]]
     return d
@@ -258,6 +262,7 @@ const rgba = (hex, a) => `rgba(${parseInt(hex.slice(1,3),16)},${parseInt(hex.sli
 const blockAt = (d, t) => { if (!d.blocks) return -1; for (let i = 0; i < d.blocks.length; i++){ const b = d.blocks[i];
   if (t >= b[0] && (t < b[1] || (i === d.blocks.length - 1 && t <= b[1]))) return i; } return -1; };
 const fs = t => (Math.round(t * 10) / 10).toFixed(1);
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const blockConf = b => b[2] === 'NO SPEECH' ? '–' : Math.round(b[4] * 100) + '%';
 const blockTip = b => `<i>time</i> ${fs(b[0])}–${fs(b[1])} s<br><span style="color:${BC[b[2]]};font-weight:700">${b[2]}</span>` +
   (b[2] === 'NO SPEECH' ? '<br><i>not scored (no speech)</i>'
@@ -518,8 +523,8 @@ function buildCard(){
       about ${(Math.max(4, s.window_s) * 1.5).toFixed(0)} s to see which parts are real or fake.</div></div>`;
     return; }
   const B = d.blocks, n = s.counts, P = s.pct_of_speech, sec = s.seconds || {REAL: P.REAL / 100 * s.analysed_s, FAKE: P.FAKE / 100 * s.analysed_s};
-  const [stTxt, stCol] = n.FAKE && n.REAL ? ['Mixed: real + fake', C.colors.syn] : n.FAKE ? ['Fake segments', C.colors.syn]
-    : ['All segments real', C.colors.real];
+  const [stTxt, stCol] = s.final === 'MIXED' ? ['Mixed: real + fake', C.colors.syn] : s.final === 'FAKE' ? ['Fake', C.colors.syn]
+    : ['Real', C.colors.real];
   const blocks = B.map((b, i) => { const l = b[0] / s.duration_s * 100, w = (b[1] - b[0]) / s.duration_s * 100;
     const ns = b[2] === 'NO SPEECH';
     return `<div class="blk${ns ? ' ns' : ''}" data-i="${i}" style="left:${l}%;width:${w}%;background:${ns ? 'rgba(71,85,105,.45)' : BC[b[2]]}"
@@ -534,7 +539,7 @@ function buildCard(){
       <div class="sts">${stat('Real audio', P.REAL.toFixed(0), '% · ' + fs(sec.REAL) + ' s', C.colors.real)}${stat('Fake audio', P.FAKE.toFixed(0), '% · ' + fs(sec.FAKE) + ' s', C.colors.syn)}
         ${stat('Analysed', fs(s.analysed_s), 's of ' + fs(s.duration_s) + ' s')}
         ${stat('Segments', `<span style="color:${C.colors.real}">${n.REAL}</span> · <span style="color:${C.colors.syn}">${n.FAKE}</span>`, 'real · fake')}</div>
-      <div class="cnote">${s.source === 'temporal'
+      <div class="cnote"><b>${esc(s.final_summary || '')}</b> ${s.source === 'temporal'
         ? `Segment model: one prediction every 0.16 s, trained on recordings with time-stamped real/fake labels (PartialSpoof).
            Each segment is the more probable class: FAKE when its fake probability is higher than its real probability, otherwise REAL; the confidence shown is that probability (calibrated on held-out speakers)${n['NO SPEECH'] ? '. Grey parts are silence (no speech) and are not classified' : ''}.`
         : `Approximation: the segment model is not installed, so these ${fs(s.block_s)}-s segments come from the whole-clip model's ${s.window_s.toFixed(0)}-s windows (every ${s.step_s.toFixed(1)} s);

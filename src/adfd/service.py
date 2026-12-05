@@ -17,7 +17,7 @@ from __future__ import annotations
 import os
 from pathlib import PurePath
 
-from adfd import trust
+from adfd import recording, trust
 from adfd.inference import SR, load_audio
 
 ALLOWED_EXTENSIONS = (".wav", ".mp3", ".m4a", ".flac", ".ogg", ".aac")
@@ -95,6 +95,7 @@ def payload(an, x, filename: str, run: str | None = None, timeline: bool = True,
         "regions": [{k: r[k] for k in ("label", "start_s", "end_s", "p_fake_mean")} for r in res["regions"]],
         "segments": [_flagged(s) for s in res["segments"]],
         "temporal": res.get("temporal"),
+        "final": res.get("final") or recording.classify(res),
         "gate_reason": res.get("gate_reason"),
         "trust": {"level": t["level"], "models_agreeing": t["agree"], "n_members": t["n_members"],
                   "advice": t["advice"], "heldout_accuracy_pct": {k: v["accuracy_pct"] for k, v in t["sets"].items()}},

@@ -192,6 +192,68 @@ export function t1Temporal(x, z) {
   };
 }
 
+/* ---------------- final recording classification: REAL / FAKE / MIXED (mirror of adfd.recording) ---------------- */
+export const FINAL_DEFAULTS = { decision_p: 0.5, min_region_s: 0.5, min_class_s: 1.0, mixed_min_share: 0.2,
+  mixed_min_share_supported: 0.1, min_speech_s: 1.0 };
+
+/** pFake: the model's whole-file P(fake); regs: [{label REAL|FAKE|NO SPEECH, start_s, end_s, p_fake}]. */
+export function combineFinal(pFake, regs, source, cfg = FINAL_DEFAULTS) {
+  cfg = { ...FINAL_DEFAULTS, ...cfg };
+  const model = pFake >= cfg.decision_p ? "FAKE" : "REAL";
+  const secs = { REAL: 0, FAKE: 0, "NO SPEECH": 0 }, counts = { REAL: 0, FAKE: 0, "NO SPEECH": 0 };
+  const meaningful = { REAL: 0, FAKE: 0 }, isolated = { REAL: 0, FAKE: 0 }, pw = { REAL: 0, FAKE: 0 };
+  for (const r of regs) {
+    const d = Math.max(0, r.end_s - r.start_s);
+    if (!(r.label in secs) || d <= 0) continue;
+    secs[r.label] += d; counts[r.label]++;
+    if (r.label === "NO SPEECH") continue;
+    if (r.p_fake != null) pw[r.label] += d * (r.label === "FAKE" ? r.p_fake : 1 - r.p_fake);
+  }
+  const runs = [];                              // consecutive regions with one label merged (adfd.recording.runs)
+  for (const r of regs) {
+    const d = Math.max(0, r.end_s - r.start_s), last = runs[runs.length - 1];
+    if (last && last[0] === r.label) last[1] += d; else runs.push([r.label, d]);
+  }
+  for (const [lab, d] of runs) if (lab === "REAL" || lab === "FAKE") (d >= cfg.min_region_s ? meaningful : isolated)[lab] += d;
+  const analysed = secs.REAL + secs.FAKE;
+  const comp = { REAL: analysed ? (100 * secs.REAL) / analysed : 0, FAKE: analysed ? (100 * secs.FAKE) / analysed : 0 };
+  const present = (k) => meaningful[k] >= cfg.min_class_s && analysed > 0 &&
+    meaningful[k] / analysed >= (k === model ? cfg.mixed_min_share_supported : cfg.mixed_min_share);
+  const usable = source != null && analysed >= cfg.min_speech_s;
+  const pres = usable ? ["REAL", "FAKE"].filter(present) : [];
+  let label, basis;
+  if (pres.length === 2) [label, basis] = ["MIXED", "segments"];
+  else if (pres.length === 1) [label, basis] = [pres[0], pres[0] === model ? "model + segments" : "segments"];
+  else [label, basis] = [model, "model"];
+  let conf = null, confSrc = null;
+  if (label === model) [conf, confSrc] = [label === "FAKE" ? pFake : 1 - pFake, "model"];
+  else if (label !== "MIXED") [conf, confSrc] = [secs[label] ? pw[label] / secs[label] : null, "segments"];
+  const majority = analysed ? (secs.FAKE > secs.REAL ? "FAKE" : "REAL") : null;
+  let summary;
+  if (basis === "model") {
+    const why = source == null ? "no segment analysis is available"
+      : analysed < cfg.min_speech_s ? `only ${analysed.toFixed(1)} s of speech could be analysed`
+      : "no class has a meaningful share of the speech in the segments";
+    summary = `${label}: from the whole-recording model, because ${why}.`;
+  } else if (label === "MIXED") {
+    summary = `MIXED: meaningful real (${meaningful.REAL.toFixed(1)} s) and fake (${meaningful.FAKE.toFixed(1)} s) speech; ` +
+      `${comp.REAL.toFixed(0)}% real / ${comp.FAKE.toFixed(0)}% fake of ${analysed.toFixed(1)} s analysed.`;
+  } else {
+    const other = label === "REAL" ? "FAKE" : "REAL";
+    summary = `${label}: ${comp[label].toFixed(0)}% of ${analysed.toFixed(1)} s analysed speech is ${label}`;
+    if (comp[other] > 0) summary += `; the ${comp[other].toFixed(0)}% ${other} is too short or too small a share to make it MIXED ` +
+      `(${isolated[other].toFixed(1)} s in isolated blips under ${cfg.min_region_s} s)`;
+    summary += basis === "model + segments" ? "." : `; the whole-recording model said ${model}, the segments outweigh it.`;
+  }
+  return {
+    label, basis, model_verdict: model, p_real: 1 - pFake, p_fake: pFake, confidence: conf, confidence_source: confSrc,
+    segments_source: source, segments_agree_with_model: majority == null ? null : majority === model,
+    composition: { REAL_pct: comp.REAL, FAKE_pct: comp.FAKE, REAL_s: secs.REAL, FAKE_s: secs.FAKE,
+      NO_SPEECH_s: secs["NO SPEECH"], analysed_s: analysed },
+    meaningful_s: meaningful, isolated_s: isolated, counts, thresholds: { ...cfg }, summary,
+  };
+}
+
 /** Verdict, timeline, regions, segments, trust and explanation from the window logits (the /predict shape). */
 export function summarise({ x, region, spans, logits, fileName, elapsed, t1 = null }) {
   const dur = x.length / SR;
@@ -239,13 +301,15 @@ export function summarise({ x, region, spans, logits, fileName, elapsed, t1 = nu
     acoustic_evidence: null,
   })) : [];
 
+  const finalRegs = t1 ? t1.regions : resolved ? regions.map((g) => ({ label: g.label, start_s: g.start_s, end_s: g.end_s, p_fake: g.p_fake })) : [];
+  const final = combineFinal(p, finalRegs, t1 ? "segment model (0.16 s)" : resolved ? "model timeline (1-s steps of 4-s windows)" : null);
   const tr = trustFor(p);
   const r0 = region[0] / SR, r1 = region[1] / SR;
   return {
     file: fileName, model: META.model, model_label: META.label, on_device: true,
     verdict: fake ? "Fake" : "Real", p_fake: p, p_real: 1 - p, confidence: Math.max(p, 1 - p), calibrated: true,
     out_of_distribution: false, ood_reasons: [], duration_s: dur, elapsed_s: elapsed,
-    timeline, segments, time_resolved: resolved,
+    timeline, segments, time_resolved: resolved, final,
     temporal: t1 || (resolved ? {
       source: "e7a-windows", frames: regions, regions,
       pct_of_speech: { REAL: sp ? (100 * secs.REAL) / sp : 0, FAKE: sp ? (100 * secs.FAKE) / sp : 0 },
@@ -253,6 +317,7 @@ export function summarise({ x, region, spans, logits, fileName, elapsed, t1 = nu
     } : null),
     trust: { level: tr.level, advice: tr.advice, heldout_accuracy_pct: tr.heldout_accuracy_pct },
     explanation: [
+      `Final verdict: ${final.summary}`,
       `Analysed on this phone with ${META.label}; no audio left the device.`,
       `Speech region ${r0.toFixed(1)}–${r1.toFixed(1)} s of ${dur.toFixed(1)} s, scored in ${spans.length} window(s) of 4 s (hop 1 s${spans.length === 1 && r1 - r0 < 4 ? ", repeat-padded" : ""}).`,
       `Mean window logit ${z.toFixed(2)} → calibrated synthetic probability ${(100 * p).toFixed(1)}%; SYNTHETIC at 50% or more.`,

@@ -18,6 +18,9 @@ E7a reads WavLM features, which have no frequency axis, so there is no frequency
 Segment-level detection (when runs/t1_wavlm_crnn_temporal_s42 has best.pt and temporal_calibration.json)
   5. the temporal model (adfd.temporal, E7a + a frame head trained on PartialSpoof's time-stamped labels) labels
      every 0.16 s REAL or FAKE (argmax, ties REAL): res["temporal"]. It never changes the E7a verdict.
+The recording classification (adfd.recording)
+  6. res["final"]: REAL, FAKE or MIXED from the E7a verdict and the segment labels together, with the composition
+     (% of analysed speech), counts and the confidence of that label. Every UI shows this, not its own summary.
      Without a calibrated temporal run res["temporal"] is None and the UI falls back to step 3, marked as such.
 """
 
@@ -25,7 +28,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from adfd import forensics, segments
+from adfd import forensics, recording, segments
 from adfd.inference import DECISION_P, SR, Analyzer
 from adfd.paths import load_paths
 from adfd.timeline import local_grid, logit, speech_windows, step_logodds, timeline_regions
@@ -117,6 +120,7 @@ class SingleModelAnalyzer:
             report(stage, "Segment model: labelling every 0.16 s…")
             res["temporal"] = self.temporal.analyze(x)
             stage += 1
+        res["final"] = recording.classify(res)          # REAL / FAKE / MIXED from the verdict and the segments
         if explain:
             report(stage, "Measuring flagged segments and writing the explanation…")
             self._explain(x, res)

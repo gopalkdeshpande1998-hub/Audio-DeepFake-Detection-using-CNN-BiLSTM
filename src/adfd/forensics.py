@@ -209,12 +209,17 @@ def statements(res: dict) -> dict:
 
     v, p = res["verdict"], res["p_fake"]
     model = res.get("model_label", res.get("model", "the model"))
-    lines = [{"Fake": f"Verdict: SYNTHETIC (likely synthetic or converted speech). Synthetic probability "
-                      f"{100 * p:.1f}%, real probability {100 * (1 - p):.1f}%.",
-              "Real": f"Verdict: REAL (likely bona fide speech). Real probability {100 * (1 - p):.1f}%, synthetic "
-                      f"probability {100 * p:.1f}%."}[v]]
-    lines.append(f"Decided by {model} alone: its calibrated probability is compared with the 50% line "
-                 f"(SYNTHETIC at 50% or more). Confidence in this call: {100 * max(p, 1 - p):.1f}%.")
+    lines = []
+    fin = res.get("final")
+    if fin:                                             # the recording classification leads (adfd.recording)
+        lines.append(f"Final verdict: {fin['summary']}")
+    lines.append({"Fake": f"Model verdict: SYNTHETIC (likely synthetic or converted speech). Synthetic probability "
+                          f"{100 * p:.1f}%, real probability {100 * (1 - p):.1f}%.",
+                  "Real": f"Model verdict: REAL (likely bona fide speech). Real probability {100 * (1 - p):.1f}%, "
+                          f"synthetic probability {100 * p:.1f}%."}[v])
+    lines.append(f"The model verdict is from {model} alone: its calibrated probability is compared with the 50% "
+                 f"line (SYNTHETIC at 50% or more); its probability for its own call is {100 * max(p, 1 - p):.1f}%"
+                 + (", combined with the segment labels into the final verdict." if fin else "."))
     if res["out_of_distribution"]:
         lines.append("Warning: the input does not look like normal speech (" + "; ".join(res["ood_reasons"]) +
                      "), so this verdict is much less reliable than usual.")

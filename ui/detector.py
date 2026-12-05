@@ -20,7 +20,7 @@ import pandas as pd
 import soundfile as sf
 import streamlit as st
 
-from adfd import registry, trust
+from adfd import recording, registry, trust
 from adfd.explain import plot_forensic, plot_heatmap, plot_score_line, plot_timeline
 from adfd.inference import SR, load_audio
 from adfd.segments import SEVERITY_TEXT, fmt_ts
@@ -147,17 +147,39 @@ def confidence_pct(res: dict) -> float:
     return 100 * max(res["p_fake"], 1 - res["p_fake"])
 
 
+def final_of(res: dict) -> dict:
+    """The final REAL / FAKE / MIXED block (adfd.recording); every panel reads this one."""
+    if not res.get("final"):
+        res["final"] = recording.classify(res)
+    return res["final"]
+
+
+FINAL_STYLE = {"REAL": (GREEN, "rgba(52,211,153,.09)", "shield-check",
+                        "Genuine (bona fide) speech throughout the analysed recording."),
+               "FAKE": (RED, "rgba(248,113,113,.10)", "shield-alert",
+                        "Synthetic or voice-converted speech throughout the analysed recording."),
+               "MIXED": (RED, "rgba(248,113,113,.10)", "shield-alert",
+                         "Meaningful portions of both genuine and synthetic speech.")}
+
+
 def verdict_html(res: dict, source: str, elapsed: float | None = None, t: dict | None = None) -> str:
-    """The large final-verdict panel: REAL / SYNTHETIC from the one model, its confidence, trust and timing."""
-    fake = res["verdict"] == "Fake"
-    c = VERDICT_COLOR[res["verdict"]]
-    tint = "rgba(248,113,113,.10)" if fake else "rgba(52,211,153,.09)"
-    word = VERDICT_WORD[res["verdict"]]
+    """The large final-verdict panel: REAL / FAKE / MIXED (model + segments), the model's probabilities, the
+    classification confidence, the speech composition, trust and timing."""
+    f = final_of(res)
+    c, tint, ic_name, meaning = FINAL_STYLE[f["label"]]
+    comp = f["composition"]
     p_syn = 100 * res["p_fake"]
-    conf = confidence_pct(res)
-    meaning = "Likely synthetic or voice-converted speech." if fake else "Likely genuine (bona fide) speech."
+    conf = f["confidence"]
+    mcol = VERDICT_COLOR[res["verdict"]]
     facts = [("Model", f"<span style='font-size:.9rem'>{esc(model_label(res))}</span>"),
-             ("Confidence", f"{conf:.1f}%")]
+             ("Model verdict", f"<span style='color:{mcol}'>{VERDICT_WORD[res['verdict']]}</span>"),
+             ("Classification confidence", "– (mixed)" if conf is None else
+              f"{100 * conf:.1f}% <small style='color:#8b98ad'>"
+              f"{'from segments' if f['confidence_source'] == 'segments' else 'model'}</small>"),
+             ("Recording composition", "–" if not comp["analysed_s"] else
+              f"<span style='color:{GREEN}'>{comp['REAL_pct']:.0f}% real</span> · "
+              f"<span style='color:{RED}'>{comp['FAKE_pct']:.0f}% fake</span>"),
+             ("Analysed speech", f"{comp['analysed_s']:.1f} s" if comp["analysed_s"] else "–")]
     if t:
         lvl = t["level"]
         kind = "real" if lvl in ("high", "very high") else "amber" if lvl == "medium" else "syn"
@@ -166,12 +188,15 @@ def verdict_html(res: dict, source: str, elapsed: float | None = None, t: dict |
         facts.append(("Analysis time", f"{elapsed:.1f} s"))
     facts.append(("Duration", fmt_dur(res["duration_s"])))
     fx = "".join(f"<div><div class='fk'>{esc(k)}</div><div class='fv'>{v}</div></div>" for k, v in facts)
-    ic = icon("shield-alert" if fake else "shield-check", 14)
+    ic = icon(ic_name, 14)
+    ring_html = (ring(100 * conf, c, 132, "confidence", 10) if conf is not None else
+                 ring(round(comp["FAKE_pct"]), c, 132, "fake speech", 10))
     return (f"<div class='vg-verdict' style='--c:{c};--tint:{tint}'>"
-            f"{ring(conf, c, 132, 'confidence', 10)}"
+            f"{ring_html}"
             f"<div><div class='k'><span style='color:{c}'>{ic}</span>Final verdict · {esc(source)}</div>"
-            f"<div class='w'>{word}</div><div class='d'>{meaning} Synthetic probability <b>{p_syn:.1f}%</b>, real "
-            f"probability <b>{100 - p_syn:.1f}%</b>; classified SYNTHETIC at {DECISION:.0f}% or more.</div>"
+            f"<div class='w'>{f['label']}</div><div class='d'>{meaning} {esc(f['summary'])} Whole-recording model: "
+            f"synthetic probability <b>{p_syn:.1f}%</b>, real probability <b>{100 - p_syn:.1f}%</b> (SYNTHETIC at "
+            f"{DECISION:.0f}% or more). Probabilities and confidence are not accuracy.</div>"
             f"{meter_html(res['p_fake'])}</div>"
             f"<div class='vg-facts'>{fx}</div></div>")
 
@@ -568,15 +593,15 @@ def segment_card(res: dict, meas: dict, P: dict, d: int) -> str:
                       "No segment labels are shown because the model produced a single score for this clip; nothing "
                       "is filled in from the waveform.<br>" + pitch, d)
     n, pc = sb["counts"], sb["pct_of_speech"]
-    sev = (("Mixed real + fake", RED) if n["FAKE"] and n["REAL"] else ("Fake segments", RED) if n["FAKE"] else
-           ("All real", GREEN))
+    fl = final_of(res)["label"]
+    sev = {"MIXED": ("Mixed real + fake", RED), "FAKE": ("Fake", RED), "REAL": ("Real", GREEN)}[fl]
     val = (f"<div class='val'><span style='color:{GREEN}'>{pc['REAL']:.0f}%</span><small>real</small> "
            f"<span style='color:{RED};margin-left:10px'>{pc['FAKE']:.0f}%</span><small>fake</small></div>")
     secs = sb.get("seconds") or {}
     what = (f"{len(sb['blocks'])} regions from the segment model (one prediction every 0.16 s)"
             if sb.get("source") == "temporal" else
             f"{len(sb['blocks'])} segments of {sb['block_s']:g} s, approximated from the whole-clip model")
-    txt = (f"{what} over {sb['duration_s']:.1f} s ({sb['analysed_s']:.1f} s with speech"
+    txt = (f"Recording: {final_of(res)['summary']} " f"{what} over {sb['duration_s']:.1f} s ({sb['analysed_s']:.1f} s with speech"
            + (f"; {secs.get('REAL', 0):.1f} s real, {secs.get('FAKE', 0):.1f} s fake" if secs else "")
            + f"): {n['REAL']} real, {n['FAKE']} fake"
            + (f", {n['NO SPEECH']} without speech" if n.get("NO SPEECH") else "") + ".")
@@ -901,9 +926,13 @@ overflow:hidden;margin:3px 0 8px}} .adfd-bar>div{{height:100%;background:var(--c
 <h1>Audio deepfake report</h1>
 <p>File: <b>{html.escape(name)}</b> ({res['duration_s']:.1f} s) · {datetime.now():%Y-%m-%d %H:%M} ·
 model: {html.escape(model_label(res))} (sole detection model)</p>
-<div class='v'><div style='font-size:2rem;font-weight:800;color:{color}'>{'SYNTHETIC' if fake else 'REAL'}</div>
-Synthetic probability <b>{fake_pct:.1f}%</b>, real probability <b>{real_pct:.1f}%</b>, confidence
-<b>{confidence_pct(res):.1f}%</b> (SYNTHETIC at ≥ 50%)
+<div class='v'><div style='font-size:2rem;font-weight:800;color:{FINAL_STYLE[final_of(res)['label']][0]}'>{final_of(res)['label']}</div>
+<p>{html.escape(final_of(res)['summary'])}</p>
+Model verdict <b>{'SYNTHETIC' if fake else 'REAL'}</b>: synthetic probability <b>{fake_pct:.1f}%</b>, real probability
+<b>{real_pct:.1f}%</b> (SYNTHETIC at ≥ 50%). Classification confidence
+<b>{'– (mixed)' if final_of(res)['confidence'] is None else f"{100 * final_of(res)['confidence']:.1f}%"}</b>; recording composition
+<b>{final_of(res)['composition']['REAL_pct']:.0f}% real / {final_of(res)['composition']['FAKE_pct']:.0f}% fake</b> of
+{final_of(res)['composition']['analysed_s']:.1f} s analysed speech. Probabilities are not accuracy.
 <p style='display:flex;justify-content:space-between;margin:.6rem 0 .3rem'><span style='color:{GREEN}'>Real
 {real_pct:.1f}%</span><span style='color:{RED}'>Synthetic {fake_pct:.1f}%</span></p>
 <div class='m'><div style='width:{real_pct:.1f}%;background:{GREEN}'></div><div style='width:{fake_pct:.1f}%;
@@ -957,7 +986,7 @@ def remember(name: str, run: str, res: dict, key: str) -> None:
         return
     t = trust_of(res)
     row = {"key": key, "time": datetime.now().strftime("%H:%M:%S"), "file": name,
-           "model": model_label(res), "verdict": VERDICT_WORD[res["verdict"]],
+           "model": model_label(res), "final": final_of(res)["label"], "verdict": VERDICT_WORD[res["verdict"]],
            "fake_pct": round(100 * res["p_fake"], 1), "real_pct": round(100 * (1 - res["p_fake"]), 1),
            "confidence_pct": round(confidence_pct(res), 1), "trust": t["level"],
            "duration_s": round(res["duration_s"], 1), "flagged_segments": len(res.get("segments") or
@@ -1057,7 +1086,12 @@ def batch(files: list[tuple[str, bytes]], run: str) -> pd.DataFrame:
             x = x[: MAX_SECONDS * SR]
             res = run_analysis(run, an, x, explain=False)
             t = trust_of(res)
-            row = {"file": name, "verdict": VERDICT_WORD[res["verdict"]], "fake_pct": round(100 * res["p_fake"], 2),
+            fin = final_of(res)
+            row = {"file": name, "final": fin["label"], "final_confidence_pct":
+                   None if fin["confidence"] is None else round(100 * fin["confidence"], 2),
+                   "real_speech_pct": round(fin["composition"]["REAL_pct"], 1),
+                   "fake_speech_pct": round(fin["composition"]["FAKE_pct"], 1),
+                   "verdict": VERDICT_WORD[res["verdict"]], "fake_pct": round(100 * res["p_fake"], 2),
                    "real_pct": round(100 * (1 - res["p_fake"]), 2), "confidence_pct": round(confidence_pct(res), 2),
                    "trust": t["level"],
                    "duration_s": round(res["duration_s"], 2), "first_10_min_only": cut,
