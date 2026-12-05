@@ -45,30 +45,120 @@ SPECTRAL_FRONTENDS = {"mfcc", "lfcc", "logmel", "cqcc", "sinc", "vg_logmel"}
 
 
 def load_audio(src) -> np.ndarray:
-    """Path, bytes or file-like -> float32 mono 16 kHz in [-1, 1]."""
+    """Path, bytes or file-like -> float32 mono 16 kHz in [-1, 1].
+
+    Damaged files (stray bytes inside an MP3, a cut-off recording) are repaired or read as far as they go instead
+    of being rejected: libsndfile, then PyAV skipping bad packets, then the MP3 with its non-frame bytes removed,
+    then libsndfile up to the damage, then librosa."""
     import soundfile as sf
     import soxr
 
-    if isinstance(src, (bytes, bytearray)):
-        src = io.BytesIO(src)
-    try:
-        audio, sr = sf.read(src, dtype="float32", always_2d=True)
-    except Exception:  # formats libsndfile cannot read (M4A/AAC, WebM, video files): decode with PyAV
-        if hasattr(src, "seek"):
-            src.seek(0)
-        try:
-            audio, sr = _decode_av(src)
-        except Exception:
-            import librosa
+    if isinstance(src, (str, Path)):
+        src = Path(src).read_bytes()
+    data = bytes(src) if isinstance(src, (bytes, bytearray)) else src.read()
+    errors = []
 
-            if hasattr(src, "seek"):
-                src.seek(0)
-            audio, sr = librosa.load(src, sr=None, mono=False)
-            audio = np.atleast_2d(audio).T.astype(np.float32)
+    def attempts():
+        yield "libsndfile", lambda: _sf_read(io.BytesIO(data))
+        yield "pyav", lambda: _decode_av(io.BytesIO(data))
+        if _looks_mp3(data):
+            yield "mp3-resync", lambda: _sf_read(io.BytesIO(_clean_mp3(data)))
+        yield "libsndfile-partial", lambda: _sf_read_partial(io.BytesIO(data))
+        yield "librosa", lambda: _librosa_read(io.BytesIO(data))
+
+    for name, fn in attempts():
+        try:
+            audio, sr = fn()
+            if audio.size:
+                break
+            errors.append(f"{name}: no audio")
+        except Exception as e:  # noqa: BLE001 - try the next decoder
+            errors.append(f"{name}: {e!r}")
+    else:
+        raise ValueError("could not decode audio (" + "; ".join(errors) + ")")
     audio = audio.mean(axis=1)
     if sr != SR:
         audio = soxr.resample(audio, sr, SR, quality="HQ")
     return np.clip(audio, -1.0, 1.0).astype(np.float32)
+
+
+def _sf_read(f) -> tuple[np.ndarray, int]:
+    import soundfile as sf
+    return sf.read(f, dtype="float32", always_2d=True)
+
+
+def _sf_read_partial(f, min_s: float = 0.25) -> tuple[np.ndarray, int]:
+    """Everything libsndfile decodes before it hits damage."""
+    import soundfile as sf
+    blocks = []
+    with sf.SoundFile(f) as sfile:
+        sr = sfile.samplerate
+        try:
+            while True:
+                b = sfile.read(4096, dtype="float32", always_2d=True)
+                if not len(b):
+                    break
+                blocks.append(b)
+        except Exception:  # noqa: BLE001 - keep what was read
+            pass
+    n = sum(len(b) for b in blocks)
+    if n < min_s * sr:
+        raise ValueError("too little audio before the damage")
+    return np.concatenate(blocks), sr
+
+
+def _librosa_read(f) -> tuple[np.ndarray, int]:
+    import librosa
+    audio, sr = librosa.load(f, sr=None, mono=False)
+    return np.atleast_2d(audio).T.astype(np.float32), sr
+
+
+_MP3_BR = {(1, 1): [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
+           (1, 2): [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384],
+           (1, 3): [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+           (2, 1): [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256],
+           (2, 2): [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]}
+_MP3_BR[(2, 3)] = _MP3_BR[(2, 2)]
+_MP3_SR = {1: (44100, 48000, 32000), 2: (22050, 24000, 16000), 25: (11025, 12000, 8000)}
+
+
+def _mp3_frame_len(b: bytes, i: int) -> int:
+    """Length of the MPEG audio frame whose header starts at b[i], or 0 if there is no valid header there."""
+    if i + 4 > len(b) or b[i] != 0xFF or (b[i + 1] & 0xE0) != 0xE0:
+        return 0
+    ver = {3: 1, 2: 2, 0: 25}.get((b[i + 1] >> 3) & 3)
+    layer = {3: 1, 2: 2, 1: 3}.get((b[i + 1] >> 1) & 3)
+    bri, sri, pad = b[i + 2] >> 4, (b[i + 2] >> 2) & 3, (b[i + 2] >> 1) & 1
+    if ver is None or layer is None or bri in (0, 15) or sri == 3:
+        return 0
+    br = _MP3_BR[(1 if ver == 1 else 2, layer)][bri] * 1000
+    sr = _MP3_SR[ver][sri]
+    if layer == 1:
+        return (12 * br // sr + pad) * 4
+    return (144 if layer == 2 or ver == 1 else 72) * br // sr + pad
+
+
+def _looks_mp3(b: bytes) -> bool:
+    return b[:3] == b"ID3" or any(_mp3_frame_len(b, i) for i in range(min(len(b), 4096)))
+
+
+def _clean_mp3(b: bytes) -> bytes:
+    """The MP3 with only its audio frames kept: bytes between frames (stray text, junk, tags) are dropped.
+    A frame counts when the next one follows right after it (or it ends the file)."""
+    i = 0
+    if b[:3] == b"ID3" and len(b) >= 10:                # skip the ID3v2 tag
+        i = 10 + ((b[6] & 0x7F) << 21 | (b[7] & 0x7F) << 14 | (b[8] & 0x7F) << 7 | (b[9] & 0x7F))
+    out = bytearray()
+    while i < len(b) - 4:
+        n = _mp3_frame_len(b, i)
+        if n and (i + n >= len(b) - 4 or _mp3_frame_len(b, i + n)):
+            out += b[i:i + n]
+            i += n
+        else:
+            i += 1
+    if not out:
+        raise ValueError("no MP3 frames found")
+    return bytes(out)
 
 
 def _decode_av(src) -> tuple[np.ndarray, int]:
@@ -82,7 +172,7 @@ def _decode_av(src) -> tuple[np.ndarray, int]:
         for packet in box.demux(stream):
             try:                                        # skip damaged packets (stray bytes inside an MP3, a cut
                 frames = packet.decode()                # recording) as the ffmpeg CLI does, instead of failing
-            except av.error.InvalidDataError:
+            except av.error.FFmpegError:
                 continue
             for frame in frames:
                 for f in res.resample(frame):

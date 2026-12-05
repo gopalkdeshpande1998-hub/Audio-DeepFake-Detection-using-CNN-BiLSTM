@@ -34,3 +34,19 @@ def test_mp3_with_stray_bytes_decodes_almost_whole():
     x = load_audio(damaged)
     assert abs(len(x) / 16000 - 6.0) < 0.1                            # the audio after the damage is kept too
     assert np.isfinite(x).all() and np.quantile(np.abs(x), 0.999) < 0.32
+
+
+def test_mp3_with_stray_bytes_decodes_without_pyav(monkeypatch):
+    import adfd.inference as inf
+    b = _mp3()
+    cut = int(len(b) * 0.9)
+    damaged = b[:cut] + b"08, recorder metadata " * 40 + b[cut:]
+    monkeypatch.setattr(inf, "_decode_av", lambda f: (_ for _ in ()).throw(ImportError("no av")))
+    x = inf.load_audio(damaged)
+    assert abs(len(x) / 16000 - 6.0) < 0.1
+
+
+def test_garbage_still_raises():
+    from adfd.inference import load_audio
+    with pytest.raises(Exception):
+        load_audio(b"this is not audio at all " * 200)
