@@ -72,16 +72,21 @@ def load_audio(src) -> np.ndarray:
 
 
 def _decode_av(src) -> tuple[np.ndarray, int]:
-    """Audio track of any container FFmpeg knows (MP4, MOV, MKV, WebM, M4A, ...) via PyAV."""
+    """Audio track of any container FFmpeg knows (MP4, MOV, MKV, WebM, M4A, ...) via PyAV; damaged packets are skipped."""
     import av
 
     with av.open(src) as box:
         stream = next(s for s in box.streams if s.type == "audio")
         res = av.AudioResampler(format="flt", layout="mono", rate=SR)
         chunks = []
-        for frame in box.decode(stream):
-            for f in res.resample(frame):
-                chunks.append(f.to_ndarray().reshape(-1))
+        for packet in box.demux(stream):
+            try:                                        # skip damaged packets (stray bytes inside an MP3, a cut
+                frames = packet.decode()                # recording) as the ffmpeg CLI does, instead of failing
+            except av.error.InvalidDataError:
+                continue
+            for frame in frames:
+                for f in res.resample(frame):
+                    chunks.append(f.to_ndarray().reshape(-1))
         for f in res.resample(None):
             chunks.append(f.to_ndarray().reshape(-1))
     if not chunks:

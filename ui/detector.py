@@ -918,17 +918,21 @@ background:{RED}'></div></div></div>
 
 
 @st.cache_data(show_spinner=False, max_entries=8)
-def decode(data: bytes) -> np.ndarray:
-    return load_audio(data)
+def decode(data: bytes, name: str = "") -> tuple[np.ndarray | None, str | None]:
+    """(audio, None) or (None, error name). Failures are cached too, so a bad file is decoded (and logged) once,
+    not again on every Streamlit rerun."""
+    try:
+        return load_audio(data), None
+    except Exception as e:  # noqa: BLE001
+        log.warning("decode failed for %s: %r", name, e)
+        return None, e.__class__.__name__
 
 
 def prepare(name: str, data: bytes) -> np.ndarray | None:
     """Decode and check one input; show a clear message and return None when it cannot be analysed."""
-    try:
-        x = decode(data)
-    except Exception as e:  # noqa: BLE001
-        log.warning("decode failed for %s: %r", name, e)
-        st.error(f"Could not read **{name}** as audio ({e.__class__.__name__}). Save it as WAV, FLAC, MP3, OGG or "
+    x, err = decode(data, name)
+    if x is None:
+        st.error(f"Could not read **{name}** as audio ({err}). Save it as WAV, FLAC, MP3, OGG or "
                  "MP4 and try again.", icon="🛑")
         return None
     if len(x) < SR // 4:
