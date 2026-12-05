@@ -12,8 +12,11 @@ How a recording is scored
   3. Frame logits -> calibrated P(fake) (Platt scaling fitted on validation frames, temporal_calibration.json);
      P(real) = 1 - P(fake). Every frame gets the class with the higher probability: FAKE if P(fake) > P(real),
      otherwise REAL (a 50/50 tie is REAL). No threshold band: confidence never withholds a label.
-  4. Silent frames (speech energy within 40 dB of the loudest frame and above -70 dBFS for less than 30% of the
-     frame) are NO SPEECH, drawn grey: silence is neither called real nor fake. Every speech frame is REAL or FAKE.
+  4. Frames without speech are NO SPEECH, drawn grey: silence and steady background noise are neither called real
+     nor fake. A 20-ms sub-frame is active when it is louder than the recording's noise floor (10th percentile of
+     sub-frame energy) by NOISE_MARGIN_DB, and within 40 dB of the loudest sub-frame and above -70 dBFS; a 0.16-s
+     frame is speech when at least 30% of its sub-frames are active. One-frame pauses inside speech are filled and
+     one-frame bursts (clicks, mic bumps) dropped. Every speech frame is REAL or FAKE.
   5. Consecutive frames with the same label form regions; each region's confidence is the mean calibrated
      probability of its class (informational, it never changes the label).
 The whole-clip verdict stays separate (adfd.single, E7a); the clip head here is reported as clip_p_fake only.
@@ -57,18 +60,43 @@ def centre_weights(win: int = WIN_FRAMES) -> np.ndarray:
     return 1.0 - 0.75 * t
 
 
+NOISE_PCTL = 0.10                   # noise floor: this quantile of 20-ms sub-frame energy (dB)
+NOISE_MARGIN_DB = 12.0              # a sub-frame must clear the noise floor by this much to count as speech
+
+
 def speech_frames(x: np.ndarray, n_frames: int, min_frac: float = 0.3) -> np.ndarray:
-    """True for 0.16-s frames whose 20-ms sub-frames carry speech-level energy at least min_frac of the time."""
+    """True for 0.16-s frames whose 20-ms sub-frames carry speech-level energy at least min_frac of the time.
+
+    Speech level is relative to the recording's own noise floor, so steady background noise (room tone, hiss, hum,
+    a quiet tail after the speaker stops) is NO SPEECH rather than being scored REAL / FAKE. Mirrored exactly in
+    web/src/pipeline.js (speechFrames)."""
     f = 320
     m = max(1, len(x) // f)
     xx = np.zeros(m * f) if len(x) < f else x[: m * f].astype(np.float64)
     db = 10 * np.log10(np.mean(xx.reshape(m, f) ** 2, axis=1) + 1e-12)
-    active = (db > db.max() - 40) & (db > -70)
+    peak = db.max()
+    floor = np.sort(db)[int(NOISE_PCTL * (m - 1))]
+    thr = max(peak - 40, -70.0, min(floor + NOISE_MARGIN_DB, peak - 10))
+    active = db > thr
     per = HOP // f                                      # 8 sub-frames per 0.16-s frame
     out = np.zeros(n_frames, bool)
     for k in range(n_frames):
         a = active[k * per:(k + 1) * per]
         out[k] = a.size > 0 and a.mean() >= min_frac
+    return smooth_speech(out)
+
+
+def smooth_speech(s: np.ndarray) -> np.ndarray:
+    """Fill one-frame pauses between speech frames, then drop speech bursts of a single frame."""
+    s = np.asarray(s, bool).copy()
+    n = len(s)
+    for k in range(1, n - 1):
+        if not s[k] and s[k - 1] and s[k + 1]:
+            s[k] = True
+    out = s.copy()
+    for k in range(n):
+        if s[k] and (k == 0 or not s[k - 1]) and (k == n - 1 or not s[k + 1]):
+            out[k] = False
     return out
 
 

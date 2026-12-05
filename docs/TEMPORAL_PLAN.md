@@ -35,7 +35,7 @@ time axis, which matches PartialSpoof's 0.16-s segment labels exactly.
 - **Inference (any length)**: 4-s windows, hop 2 s (aligned to 0.16 s), overlapping frame logits averaged;
   calibration fitted on validation frames, then each frame takes its more probable class (FAKE only if
   P(fake) > P(real), ties REAL; updated 2026-11-24: the first version's uncertain band and no-speech label were
-  removed, so every speech frame is REAL or FAKE; silent frames are NO SPEECH, drawn grey); consecutive frames merged into regions with
+  removed, so every speech frame is REAL or FAKE; silent frames are NO SPEECH, drawn grey; updated 2026-12-05: speech is judged against the recording's own noise floor, so steady background noise is NO SPEECH too); consecutive frames merged into regions with
   no smoothing beyond the 0.16-s frame (short fakes are kept).
 - **Evaluation** on PartialSpoof eval, new model vs E7a's sliding-window timeline: clip accuracy, frame EER /
   precision / recall / F1 / FPR / FNR / confusion matrix, segment precision / recall / F1 (IoU >= 0.5), boundary

@@ -125,3 +125,29 @@ def test_silence_is_grey_no_speech_and_speech_stays_binary():
     assert r[0]["confidence"] is None and r[0]["p_fake"] is None                # silence is not classified
     assert all(a["end_s"] == b["start_s"] for a, b in zip(r, r[1:]))            # still no gaps in the timeline
     assert "UNCERTAIN" not in labs
+
+
+def _voice_then_noise(noise_db: float, seed: int = 0) -> np.ndarray:
+    """0.3 s lead-in, 11.1 s syllabic voiced sound, 2.6 s tail; steady noise `noise_db` below the voice throughout."""
+    rng, sr = np.random.default_rng(seed), 16000
+    t = np.arange(int(11.1 * sr)) / sr
+    v = sum(np.sin(2 * np.pi * h * 140 * t + rng.uniform(0, 6)) / h for h in range(1, 15))
+    voice = 0.25 * v * np.clip(np.sin(2 * np.pi * 3.5 * t), 0, None) ** 0.6
+    x = np.concatenate([np.zeros(int(0.3 * sr)), voice, np.zeros(int(2.6 * sr))])
+    return (x + 0.25 * 10 ** (noise_db / 20) * rng.standard_normal(len(x))).astype(np.float32)
+
+
+@pytest.mark.parametrize("noise_db", [-20, -25, -30])
+def test_background_noise_tail_is_no_speech(noise_db):
+    from adfd.temporal import speech_frames
+    x = _voice_then_noise(noise_db)
+    n = int(np.ceil(len(x) / 2560))
+    s = speech_frames(x, n)
+    assert not s[int(11.6 / 0.16):].any()                       # the noise-only tail is NO SPEECH, not REAL / FAKE
+    assert s[int(0.5 / 0.16):int(11.2 / 0.16)].all()            # the voice itself is all speech
+
+
+def test_smooth_speech_fills_short_pauses_and_drops_single_frame_bursts():
+    from adfd.temporal import smooth_speech
+    s = np.array([1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0], bool)
+    assert smooth_speech(s).astype(int).tolist() == [0, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0]

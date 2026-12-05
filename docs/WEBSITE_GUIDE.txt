@@ -193,9 +193,9 @@ The result is shown top to bottom in this order.
                      PartialSpoof's time-stamped labels). Every segment is exactly one of:
                              REAL   P(real) >= P(fake)  (a 50/50 tie is REAL)   green
                              FAKE   P(fake) >  P(real)                          red
-                             NO SPEECH  silence (no speech energy)              grey
+                             NO SPEECH  silence or steady background noise       grey
                      There is no uncertain class: a 51% / 49% speech segment still gets the winning
-                     label. Grey marks silence only; it is not a real/fake judgement.
+                     label. Grey marks silence and background noise; it is not a real/fake judgement.
                        - SEGM. strip above the views: one coloured cell per segment.
                        - The waveform is coloured by its segment, on a faint matching background.
                        - The spectrogram carries a transparent green / red overlay (the frequency

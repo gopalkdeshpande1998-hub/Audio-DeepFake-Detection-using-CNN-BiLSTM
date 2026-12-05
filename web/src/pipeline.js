@@ -124,6 +124,11 @@ export function t1Combine(plan, rows) {
   return z.slice(0, plan.nFrames);
 }
 
+// Speech test of adfd.temporal.speech_frames: a 20-ms sub-frame is active when it clears the recording's noise floor
+// (10th percentile of sub-frame energy) by 12 dB, is within 40 dB of the loudest and above -70 dBFS. Steady background
+// noise is therefore NO SPEECH instead of being labelled REAL / FAKE.
+const NOISE_PCTL = 0.1, NOISE_MARGIN_DB = 12;
+
 function speechFrames(x, n) {
   const f = 320, m = Math.max(1, Math.floor(x.length / f));
   const db = new Float64Array(m);
@@ -134,12 +139,23 @@ function speechFrames(x, n) {
     db[i] = 10 * Math.log10(s / f + 1e-12);
     if (db[i] > mx) mx = db[i];
   }
+  const floor = Float64Array.from(db).sort()[Math.floor(NOISE_PCTL * (m - 1))];
+  const thr = Math.max(mx - 40, -70, Math.min(floor + NOISE_MARGIN_DB, mx - 10));
   const per = F_HOP / f;
-  return Array.from({ length: n }, (_, k) => {
+  const out = Array.from({ length: n }, (_, k) => {
     let a = 0, t = 0;
-    for (let i = k * per; i < (k + 1) * per && i < m; i++) { t++; if (db[i] > mx - 40 && db[i] > -70) a++; }
+    for (let i = k * per; i < (k + 1) * per && i < m; i++) { t++; if (db[i] > thr) a++; }
     return t > 0 && a / t >= T.speech_min_frac;
   });
+  return smoothSpeech(out);
+}
+
+/** Fill one-frame pauses between speech frames, then drop single-frame speech bursts (as adfd.temporal.smooth_speech). */
+export function smoothSpeech(s) {
+  s = s.slice();
+  const n = s.length;
+  for (let k = 1; k < n - 1; k++) if (!s[k] && s[k - 1] && s[k + 1]) s[k] = true;
+  return s.map((v, k) => v && !((k === 0 || !s[k - 1]) && (k === n - 1 || !s[k + 1])));
 }
 
 const r3 = (v) => Math.round(v * 1000) / 1000;
