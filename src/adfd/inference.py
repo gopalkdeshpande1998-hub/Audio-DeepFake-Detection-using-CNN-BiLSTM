@@ -58,11 +58,13 @@ def load_audio(src) -> np.ndarray:
     data = bytes(src) if isinstance(src, (bytes, bytearray)) else src.read()
     errors = []
 
+    mp3 = _looks_mp3(data)
+
     def attempts():
+        if mp3:                                         # frames only: no libmpg123 resync warnings on damaged files
+            yield "mp3-resync", lambda: _sf_read(io.BytesIO(_clean_mp3(data)))
         yield "libsndfile", lambda: _sf_read(io.BytesIO(data))
         yield "pyav", lambda: _decode_av(io.BytesIO(data))
-        if _looks_mp3(data):
-            yield "mp3-resync", lambda: _sf_read(io.BytesIO(_clean_mp3(data)))
         yield "libsndfile-partial", lambda: _sf_read_partial(io.BytesIO(data))
         yield "librosa", lambda: _librosa_read(io.BytesIO(data))
 
@@ -139,7 +141,11 @@ def _mp3_frame_len(b: bytes, i: int) -> int:
 
 
 def _looks_mp3(b: bytes) -> bool:
-    return b[:3] == b"ID3" or any(_mp3_frame_len(b, i) for i in range(min(len(b), 4096)))
+    """An ID3v2 tag, or two chained MPEG audio frames at the very start (not just a header-like byte pattern)."""
+    if b[:3] == b"ID3":
+        return True
+    n = _mp3_frame_len(b, 0)
+    return bool(n and _mp3_frame_len(b, n))
 
 
 def _clean_mp3(b: bytes) -> bytes:
